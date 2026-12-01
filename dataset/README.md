@@ -108,3 +108,33 @@ fotoğrafların SHA-256 değerlerini ve detector uyumluluğunu test eder.
 İkinci komut internet gerektirir; sabitlenmiş kaynaklardan bu klasördeki örnek
 görüntüleri, `rois.json`, etiketleri ve manifesti yeniden yazar.
 Kendi işaretlemelerini `kendi_rois.json` gibi ayrı bir dosyada tut.
+
+## Eğik çokgen ROI (`rois_poligon.json`)
+
+`rois_poligon.json`, `rois.json` ile aynı 37 park alanını ve id'leri içerir;
+her alana kaynak annotasyondaki eğik park yerinin köşeleri `points` olarak
+eklenmiştir. Detector `points` varsa sayımı sadece çokgenin içinde yapar ve
+artık varsayılan olarak bu dosyayı kullanır. `rois.json` değiştirilmemiştir.
+Yeniden üretmek için (ağ erişimi gerektirir):
+
+```bash
+python dataset/make_polygon_rois.py
+```
+
+`rois_poligon.json` ayrıca `reference_image` alanında aynı kameradan tamamen boş
+bir otopark fotoğrafını (`images/2012-12-08_19_00_15.jpg`, ayar setinden) gösterir.
+Detector her park yerini bu boş referansla karşılaştırır. Kendi kameranız için
+ROI dosyasına kendi boş otopark fotoğrafınızı `reference_image` olarak ekleyin
+veya `--reference` ile verin; referans olmadan çalıştırmak için `--no-reference`.
+
+18 numaralı park yeri `"visible": false` ile işaretlidir: büyük ağacın tepesi
+altında kaldığı için kameradan görünmez, gri çizilir ve sayaca katılmaz.
+`model.json`, isteğe bağlı öğrenen modeldir (`python detector/main.py --source ... --model`).
+`python tests/model_egit.py` ile bu klasördeki etiketlerden yeniden eğitilir ve
+çapraz doğrulamayla ölçülür. Sadece bu kamera (UFPR04) için geçerlidir.
+
+Kendi kameranızda görünmeyen yerleri bulmak için:
+`python dataset/yaprak_orani.py --rois dataset/kendi_rois.json --reference <boş foto> --preview sonuclar/yaprak.png`
+
+Tüm fotoğraflarda toplu ölçüm için: `python tests/run_all.py`
+(ayrıntı: `docs/test_plani.md`).
