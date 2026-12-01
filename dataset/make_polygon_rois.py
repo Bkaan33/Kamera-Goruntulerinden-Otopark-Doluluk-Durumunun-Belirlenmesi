@@ -25,6 +25,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 
+# Aynı kameradan tamamen boş otopark fotoğrafı (ayar setinden, 0/37 dolu).
+REFERANS = "images/2012-12-08_19_00_15.jpg"
+
+# Kameradan görünmeyen park yerleri: büyük ağacın tepesi altında kalır, boş
+# referansta alanın yaklaşık %48'i yaprakla kaplıdır (dataset/yaprak_orani.py).
+GORUNMEYEN = {18}
+
 
 def arsivi_oku(yol, manifest):
     if yol:
@@ -73,9 +80,16 @@ def main():
             raise ValueError(f"{alan['id']} numaralı alanın çokgeni dikdörtgenle eşleşmiyor.")
         w, h = rois["image_width"], rois["image_height"]
         alan["points"] = [[min(max(x, 0), w - 1), min(max(y, 0), h - 1)] for x, y in noktalar]
+        if alan["id"] in GORUNMEYEN:
+            alan["visible"] = False
 
-    rois["note"] = ("rois.json ile aynı id'ler; 'points' kaynak annotasyonun eğik "
-                    "çokgenidir (dataset/make_polygon_rois.py).")
+    rois["reference_image"] = REFERANS
+    rois["note"] = ("rois.json ile aynı id'ler; 'points' kaynak annotasyonun eğik çokgenidir "
+                    "(dataset/make_polygon_rois.py). 'reference_image' aynı kameradan tamamen boş "
+                    "otopark fotoğrafıdır (ayar setinden, 0/37 dolu); detector her park yerini "
+                    "bununla karşılaştırır. 18 numaralı yer 'visible': false: büyük ağacın tepesi "
+                    "altında kalır, boş referansta alanının yaklaşık %48'i yaprakla kaplıdır "
+                    "(dataset/yaprak_orani.py); izlenmez.")
     Path(args.output).write_text(json.dumps(rois, ensure_ascii=False, indent=2) + "\n",
                                  encoding="utf-8")
     print(f"{len(rois['spots'])} park alanı yazıldı: {args.output}")

@@ -19,6 +19,10 @@ Aynı kamera açısı ve görüntü boyutu için geçerlidir.
 "points" varsa sayım sadece bu çokgenin içinde yapılır; yoksa dikdörtgenin
 tamamı kullanılır. dataset/rois_poligon.json bu biçimdedir.
 
+İsteğe bağlı "visible": false, kameradan görünmeyen (ör. ağaç tepesinin altında
+kalan) park yerini işaretler. Bu yerin durumu "bilinmiyor" (occupied: None)
+olarak döner, gri çizilir ve boş yer sayacına katılmaz.
+
 İki karar yöntemi vardır:
   1. Kenar oranı (varsayılan): ön işlenmiş görüntüde beyaz piksel oranı > eşik → DOLU.
   2. Boş referansla karşılaştırma: ROI dosyasında "reference_image" (aynı kameradan,
@@ -90,6 +94,10 @@ def load_rois(yol=VARSAYILAN_ROI_DOSYASI):
             raise ROIHatasi(f"{i}. alanda id/x/y/width/height eksik veya hatalı: {a}") from None
         if roi["width"] <= 0 or roi["height"] <= 0:
             raise ROIHatasi(f"{i}. alanın genişlik/yüksekliği pozitif olmalı: {a}")
+        gorunur = a.get("visible", True)
+        if not isinstance(gorunur, bool):
+            raise ROIHatasi(f"{i}. alanın 'visible' değeri true/false olmalı: {gorunur}")
+        roi["visible"] = gorunur
         if roi["id"] in gorulen_idler:
             raise ROIHatasi(f"Aynı id birden fazla kez kullanılmış: {roi['id']}")
         gorulen_idler.add(roi["id"])
@@ -229,9 +237,12 @@ class ParkingDetector:
 
             puan = doku[roi["id"]] - self._referans_doku[roi["id"]] if doku else oran
 
-            gecmis = self._gecmis[roi["id"]]
-            gecmis.append(puan > self.esik)
-            dolu = sum(gecmis) > len(gecmis) / 2
+            if roi.get("visible", True):
+                gecmis = self._gecmis[roi["id"]]
+                gecmis.append(puan > self.esik)
+                dolu = sum(gecmis) > len(gecmis) / 2
+            else:
+                dolu = None  # kameradan görünmüyor
 
             sonuclar.append({"id": roi["id"], "occupied": dolu,
                              "ratio": round(oran, 4), "score": round(puan, 4),
@@ -240,7 +251,13 @@ class ParkingDetector:
 
 
 def bos_sayisi(sonuclar):
-    return sum(1 for s in sonuclar if not s["occupied"])
+    """Boş park yeri sayısı (izlenmeyen yerler hariç)."""
+    return sum(1 for s in sonuclar if s["occupied"] is False)
+
+
+def izlenen_sayisi(sonuclar):
+    """Kameradan görünen, yani sayaca katılan park yeri sayısı."""
+    return sum(1 for s in sonuclar if s["occupied"] is not None)
 
 
 def save_predictions(sonuclar, goruntu_adi, yol, senaryo=None):

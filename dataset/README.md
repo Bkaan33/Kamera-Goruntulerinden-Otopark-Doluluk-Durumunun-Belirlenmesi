@@ -127,5 +127,10 @@ Detector her park yerini bu boş referansla karşılaştırır. Kendi kameranız
 ROI dosyasına kendi boş otopark fotoğrafınızı `reference_image` olarak ekleyin
 veya `--reference` ile verin; referans olmadan çalıştırmak için `--no-reference`.
 
+18 numaralı park yeri `"visible": false` ile işaretlidir: büyük ağacın tepesi
+altında kaldığı için kameradan görünmez, gri çizilir ve sayaca katılmaz.
+Kendi kameranızda görünmeyen yerleri bulmak için:
+`python dataset/yaprak_orani.py --rois dataset/kendi_rois.json --reference <boş foto> --preview sonuclar/yaprak.png`
+
 Tüm fotoğraflarda toplu ölçüm için: `python tests/run_all.py`
 (ayrıntı: `docs/test_plani.md`).

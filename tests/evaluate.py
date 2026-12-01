@@ -22,7 +22,9 @@ sys.path.insert(0, str(PROJE_KOKU / "src"))
 def json_oku(yol):
     with open(yol, encoding="utf-8") as f:
         veri = json.load(f)
-    return {s["id"]: bool(s["occupied"]) for s in veri["spots"]}, veri.get("scenario", "-")
+    # occupied: null -> park yeri izlenmiyor (kameradan görünmüyor), değerlendirmeye katılmaz
+    return ({s["id"]: (None if s["occupied"] is None else bool(s["occupied"])) for s in veri["spots"]},
+            veri.get("scenario", "-"))
 
 
 def degerlendir(etiket_klasoru, tahmin_klasoru):
@@ -33,6 +35,7 @@ def degerlendir(etiket_klasoru, tahmin_klasoru):
 
     # senaryo -> [görüntü sayısı, doğru, toplam alan, sayım hatası toplamı, yanlış boş]
     sonuc = defaultdict(lambda: [0, 0, 0, 0, 0])
+    izlenmeyen = set()
 
     for etiket_yolu in etiket_dosyalari:
         tahmin_yolu = Path(tahmin_klasoru) / etiket_yolu.name
@@ -46,6 +49,10 @@ def degerlendir(etiket_klasoru, tahmin_klasoru):
         eksik = set(gercek) - set(tahmin)
         if eksik:
             print(f"Uyarı: {etiket_yolu.name} içinde tahmini olmayan alanlar: {sorted(eksik)}")
+
+        atla = {i for i in gercek if i in tahmin and tahmin[i] is None}
+        izlenmeyen |= atla
+        gercek = {i: v for i, v in gercek.items() if i not in atla}
 
         dogru = sum(1 for i in gercek if tahmin.get(i) == gercek[i])
         yanlis_bos = sum(1 for i in gercek if gercek[i] and tahmin.get(i) is False)
@@ -69,6 +76,8 @@ def degerlendir(etiket_klasoru, tahmin_klasoru):
     for anahtar in sorted(sonuc, key=lambda k: (k == "TOPLAM", k)):
         n, dogru, toplam, sayim, yb = sonuc[anahtar]
         print(f"{anahtar:<8} {n:>7} {dogru / toplam:>8.1%} {sayim / n:>18.2f} {yb:>11}")
+    if izlenmeyen:
+        print(f"İzlenmeyen (görünmez) park yerleri değerlendirmeye katılmadı: {sorted(izlenmeyen)}")
     return 0
 
 

@@ -79,6 +79,10 @@ fark > 0.05  →  DOLU
 
 Medyan parlaklığa bölmek, iki fotoğraf arasındaki genel ışık farkını dengeler. Kaldırım, çim ve ağaç gibi kalıcı dokular referansta da bulunduğu için farkta birbirini götürür. Eşik 0.05, ayar setinin dolu fotoğraflarında seçildi. Bu yöntem test doğruluğunu %83.8'den %90.1'e çıkarmıştır. Sınırlaması: referans tek bir ışık koşulunu temsil eder; güneşli havada ağaç gölgeleri boş yerleri "dolu" gösterebilir. Kamera konumu değişirse ROI ile birlikte referans da yeniden çekilmelidir.
 
+### 4c. İzlenmeyen park yerleri
+
+Ağaç tepesi gibi kalıcı bir engelin altında kalan park yerleri kameradan görünmez; bu yerlerde hiçbir yöntem güvenilir karar veremez. ROI dosyasında böyle bir yer `"visible": false` ile işaretlenir: durumu "bilinmiyor" olarak döner, gri çizilir ve boş yer sayacına katılmaz. Karar için `dataset/yaprak_orani.py`, boş referans fotoğrafta her park yerinin yaprakla kaplı oranını ölçer. PKLot UFPR04'te 18 numaralı yer (%48 kaplı) izlenmemektedir.
+
 ### 5. Sayaç ve görselleştirme
 
 - Boş alanlar yeşil, dolu alanlar kırmızı çerçeve ile çizilir.
@@ -99,7 +103,7 @@ Aşağıdaki durumlarda program çökmek yerine anlaşılır bir mesaj vererek s
 
 ## Uygulanan iyileştirmeler
 
-İlk planda öneri olarak yazılan medyan filtre, eğik çokgen ROI ve boş referansla karşılaştırma ölçülerek denenmiştir. Test doğruluğu %82.3'ten (dikdörtgen ROI, kenar oranı) %90.1'e (çokgen ROI, boş referans) çıkmıştır (ayrıntı: `docs/test_plani.md`, "Denenen yöntemler").
+İlk planda öneri olarak yazılan medyan filtre, eğik çokgen ROI ve boş referansla karşılaştırma ölçülerek denenmiştir. Test doğruluğu %82.3'ten (dikdörtgen ROI, kenar oranı) %90.1'e (çokgen ROI, boş referans) çıkmıştır; görünmeyen 18 numaralı yer izlenmediğinde izlenen 36 yerde %91.7'dir (ayrıntı: `docs/test_plani.md`, "Denenen yöntemler").
 
 ## Kaynaklar
 

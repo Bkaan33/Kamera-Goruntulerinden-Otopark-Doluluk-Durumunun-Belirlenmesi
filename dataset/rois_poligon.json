@@ -478,7 +478,8 @@
           739,
           331
         ]
-      ]
+      ],
+      "visible": false
     },
     {
       "id": 19,
@@ -931,6 +932,6 @@
       ]
     }
   ],
-  "note": "rois.json ile aynı id'ler; 'points' kaynak annotasyonun eğik çokgenidir (dataset/make_polygon_rois.py). 'reference_image' aynı kameradan tamamen boş otopark fotoğrafıdır (ayar setinden, 0/37 dolu); detector her park yerini bununla karşılaştırır.",
-  "reference_image": "images/2012-12-08_19_00_15.jpg"
+  "reference_image": "images/2012-12-08_19_00_15.jpg",
+  "note": "rois.json ile aynı id'ler; 'points' kaynak annotasyonun eğik çokgenidir (dataset/make_polygon_rois.py). 'reference_image' aynı kameradan tamamen boş otopark fotoğrafıdır (ayar setinden, 0/37 dolu); detector her park yerini bununla karşılaştırır. 18 numaralı yer 'visible': false: büyük ağacın tepesi altında kalır, boş referansta alanının yaklaşık %48'i yaprakla kaplıdır (dataset/yaprak_orani.py); izlenmez."
 }

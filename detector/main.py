@@ -28,11 +28,13 @@ import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from parking_detector import (VARSAYILAN_MEDYAN, VARSAYILAN_ROI_DOSYASI,  # noqa: E402
-                              ParkingDetector, ROIHatasi, bos_sayisi, load_rois,
+                              ParkingDetector, ROIHatasi, bos_sayisi, izlenen_sayisi,
+                              load_rois,
                               referans_oku, referans_yolu, save_predictions)
 
 YESIL = (0, 200, 0)
 KIRMIZI = (0, 0, 220)
+GRI = (160, 160, 160)
 GORUNTU_UZANTILARI = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
@@ -40,13 +42,13 @@ def ciz(frame, sonuclar, esik, fps=None, yontem="oran"):
     """Alanları yeşil/kırmızı çizer, sayacı ve bilgileri ekrana yazar."""
     cikti = frame.copy()
     for s in sonuclar:
-        renk = KIRMIZI if s["occupied"] else YESIL
+        renk = GRI if s["occupied"] is None else (KIRMIZI if s["occupied"] else YESIL)
         cv2.polylines(cikti, [s["points"]], True, renk, 2)
         x, y = s["points"].min(axis=0)
         cv2.putText(cikti, f"{s['score']:.2f}", (int(x) + 3, int(y) + 14),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, renk, 1, cv2.LINE_AA)
 
-    bos, toplam = bos_sayisi(sonuclar), len(sonuclar)
+    bos, toplam = bos_sayisi(sonuclar), izlenen_sayisi(sonuclar)
     # OpenCV Türkçe karakter (ş, ı) çizemediği için "Bos" yazılıyor
     metin = f"Bos: {bos} / {toplam}"
     bilgi = f"{yontem} esik={esik:.2f}" + (f"  fps={fps:.0f}" if fps else "")
@@ -92,7 +94,9 @@ def fotograf_isle(args, detector):
                 continue  # eşik değişti, tekrar hesapla
         break
 
-    print(f"Boş: {bos_sayisi(sonuclar)} / {len(sonuclar)}  ({sure:.1f} ms)")
+    print(f"Boş: {bos_sayisi(sonuclar)} / {izlenen_sayisi(sonuclar)}  ({sure:.1f} ms)"
+          + (f", {len(sonuclar) - izlenen_sayisi(sonuclar)} yer izlenmiyor"
+             if izlenen_sayisi(sonuclar) < len(sonuclar) else ""))
     if args.output:
         cv2.imwrite(args.output, cikti)
         print(f"Çıktı görüntüsü kaydedildi: {args.output}")
@@ -147,7 +151,7 @@ def video_isle(args, detector):
             yazici.release()
 
     if sonuclar:
-        print(f"Son kare - Boş: {bos_sayisi(sonuclar)} / {len(sonuclar)}, ~{fps:.0f} FPS")
+        print(f"Son kare - Boş: {bos_sayisi(sonuclar)} / {izlenen_sayisi(sonuclar)}, ~{fps:.0f} FPS")
     return 0
 
 

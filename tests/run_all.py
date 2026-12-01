@@ -64,12 +64,15 @@ def oranlari_hesapla(ornekler, rois, medyan, referans=None):
         o["sure_ms"] = (time.perf_counter() - bas) * 1000
         o["oranlar"] = {s["id"]: s["score"] for s in sonuc}
         o["sonuc"] = sonuc
+        o["gizli"] = {s["id"] for s in sonuc if s["occupied"] is None}
 
 
 def dogruluk(ornekler, esik):
     dogru = toplam = 0
     for o in ornekler:
         for i, dolu in o["labels"].items():
+            if i in o.get("gizli", ()):
+                continue  # izlenmeyen park yeri
             dogru += (o["oranlar"][i] > esik) == dolu
             toplam += 1
     return dogru / toplam if toplam else 0.0
@@ -97,8 +100,10 @@ def karsilastir(ornekler):
                   ("Çokgen", DATASET / "rois_poligon.json", 0, False),
                   ("Çokgen + medyan 5", DATASET / "rois_poligon.json", 5, False),
                   ("Çokgen + boş referans", DATASET / "rois_poligon.json", 5, True)]
-    print(f"\n{'Varyant':<24}{'Eşik':>6}{'Ayar':>8}{'Test (9)':>10}")
-    print("-" * 48)
+    gizli = {r["id"] for r in load_rois(DATASET / "rois_poligon.json")
+             if not r.get("visible", True)} if (DATASET / "rois_poligon.json").exists() else set()
+    print(f"\n{'Varyant':<24}{'Eşik':>6}{'Ayar':>8}{'Test (tüm)':>12}{'Test (izlenen)':>16}")
+    print("-" * 66)
     for ad, roi_yolu, medyan, referansli in varyantlar:
         if not roi_yolu.exists():
             print(f"{ad:<24}  {roi_yolu.name} yok, atlandı")
@@ -109,10 +114,18 @@ def karsilastir(ornekler):
             continue
         oranlari_hesapla(ornekler, load_rois(roi_yolu), medyan, referans)
         ayar, test = ayir(ornekler, ref_adi)
+        for o in ornekler:
+            o["gizli"] = gizli
         t = esik_sec(ayar, referansli)
-        print(f"{ad:<24}{t:>6.2f}{dogruluk(ayar, t):>8.1%}{dogruluk(test, t):>10.1%}")
-    print("\nEşik her satırda sadece ayar fotoğraflarına göre seçildi; referans "
-          "fotoğrafı kullanılan satırda ayar setinden çıkarıldı.")
+        izlenen = dogruluk(test, t)
+        for o in ornekler:
+            o["gizli"] = set()
+        print(f"{ad:<24}{t:>6.2f}{dogruluk(ayar, t):>8.1%}{dogruluk(test, t):>12.1%}{izlenen:>16.1%}")
+    print("\nEşik her satırda sadece ayar fotoğraflarına göre (izlenen yerlerde) seçildi; "
+          "referans fotoğrafı kullanılan satırda ayar setinden çıkarıldı.")
+    if gizli:
+        print(f"'Test (tüm)' 37 yerin hepsini, 'Test (izlenen)' görünmeyen {sorted(gizli)} "
+              "hariç yerleri sayar.")
 
 
 def main():
@@ -145,7 +158,8 @@ def main():
     cikti = Path(args.out)
     for o in ayar + test:
         for s in o["sonuc"]:
-            s["occupied"] = s["score"] > esik
+            if s["occupied"] is not None:
+                s["occupied"] = s["score"] > esik
         save_predictions(o["sonuc"], o["image"], cikti / o["split"] / (Path(o["image"]).stem + ".json"),
                          o["scenario"])
 

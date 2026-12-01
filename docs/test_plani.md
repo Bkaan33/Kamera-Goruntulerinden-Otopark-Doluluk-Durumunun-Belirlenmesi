@@ -81,60 +81,66 @@ python tests/evaluate.py --labels <etiket klasörü> --predictions <tahmin klas�
 
 ## Sonuçlar: sabit fotoğraf aşaması
 
-Ölçüm tarihi: Aralık 2026. Seçilen ayarlar: eğik çokgen ROI (`dataset/rois_poligon.json`) ve **boş referansla karşılaştırma** (doku farkı eşiği **0.05**, ayar fotoğraflarında seçildi). Boş referans, ayar setindeki tamamen boş yağmurlu fotoğraftır (`2012-12-08_19_00_15.jpg`); eşik seçimi ve ölçümden çıkarılmıştır. Süreler 1280×720 karede, bulut ortamında ölçülmüştür.
+Ölçüm tarihi: Aralık 2026. Seçilen ayarlar: eğik çokgen ROI (`dataset/rois_poligon.json`) ve **boş referansla karşılaştırma** (doku farkı eşiği **0.05**, ayar fotoğraflarında seçildi). Boş referans, ayar setindeki tamamen boş yağmurlu fotoğraftır (`2012-12-08_19_00_15.jpg`); eşik seçimi ve ölçümden çıkarılmıştır. 18 numaralı park yeri ağaç tepesinin altında kaldığı için **izlenmiyor** olarak işaretlenmiştir (aşağıya bakın); tablo izlenen 36 yeri sayar. Süreler 1280×720 karede, bulut ortamında ölçülmüştür.
 
 | Senaryo | Görüntü sayısı | Doğruluk | Ort. sayım hatası | Yanlış boş | Ort. süre (ms) |
 |---|---|---|---|---|---|
-| S1 (güneşli) | 3 | %87.4 | 4.67 | 2 | 9.2 |
+| S1 (güneşli) | 3 | %89.8 | 3.67 | 0 | ~9 |
 | S2 | – | ölçülmedi | | | |
 | S3 | – | ölçülmedi | | | |
-| S4 (bulutlu + yağmurlu) | 6 | %91.4 | 2.50 | 7 | 9.1 |
+| S4 (bulutlu + yağmurlu) | 6 | %92.6 | 2.33 | 6 | ~9 |
 | S5 | – | ölçülmedi | | | |
 | S6 | – | ölçülmedi | | | |
 | S7 | – | ölçülmedi (video yok) | | | |
-| **Toplam (test)** | **9** | **%90.1** | **3.22** | **9** | **~9** |
+| **Toplam (test)** | **9** | **%91.7** | **2.78** | **6** | **~9** |
 
-Hava durumuna göre test doğruluğu: güneşli %87.4, bulutlu %88.3, yağmurlu %94.6. Test setinde 333 park alanı kararından 33'ü hatalıdır: 9 yanlış boş, 24 yanlış dolu.
+Test setinde izlenen 324 park yeri kararından 27'si hatalıdır: 6 yanlış boş, 21 yanlış dolu. 18 numaralı yer de sayılırsa (37 yer, 333 karar) doğruluk **%90.1**'dir. Hava durumuna göre (36 yer): güneşli %89.8, bulutlu %89.8, yağmurlu %95.4. Aynı ölçüm Kutay'ın dizüstü bilgisayarında ~10 ms/kare sürmüştür.
 
-**S8 (hatalı giriş):** Olmayan fotoğraf, olmayan video, açılamayan kamera, eksik ROI dosyası ve bozuk JSON denendi. Beşinde de program çökmeden açıklayıcı bir hata mesajı verip çıkış kodu 1 ile sonlandı. ✅
+**Çapraz doğrulama (ek kontrol):** Ayar seti sadece 3 fotoğraf olduğu için, her fotoğraf sırayla dışarıda bırakılıp eşik kalan fotoğraflarda seçilerek ölçüm tekrarlanmıştır (referans fotoğrafı hariç 11 fotoğraf). Doğruluk 37 yerde %89.7, izlenen 36 yerde %90.9 çıkmıştır; her turda seçilen eşik 0.05–0.07 arasındadır. Bu, 0.05 eşiğinin tesadüf olmadığını gösterir.
+
+**S8 (hatalı giriş):** Olmayan fotoğraf, olmayan video, açılamayan kamera, eksik ROI dosyası, bozuk JSON ve okunamayan referans fotoğrafı denendi. Hepsinde program çökmeden açıklayıcı bir hata mesajı verip çıkış kodu 1 ile sonlandı. ✅
 
 ### Kabul ölçütleriyle karşılaştırma
 
 | Ölçüt | Hedef | Ölçülen | Durum |
 |---|---|---|---|
-| S1 doğruluk | ≥ %95 | %87.4 | ❌ |
-| S4 doğruluk | ≥ %85 | %91.4 | ✅ |
-| Ortalama sayım hatası | ≤ 1 alan | 3.22 alan | ❌ |
-| İşlem süresi (720p) | ≤ 100 ms | ~9 ms | ✅ |
+| S1 doğruluk | ≥ %95 | %89.8 | ❌ |
+| S4 doğruluk | ≥ %85 | %92.6 | ✅ |
+| Ortalama sayım hatası | ≤ 1 alan | 2.78 alan | ❌ |
+| İşlem süresi (720p) | ≤ 100 ms | ~9–10 ms | ✅ |
 | Hatalı girişler (S8) | Çökmez | Çökmedi | ✅ |
 
 ### Denenen yöntemler
 
 Her satırda eşik sadece ayar fotoğraflarına göre seçilmiştir (`python tests/run_all.py --compare`). Referanslı satırda referans fotoğrafı ayar setinden çıkarıldığı için ayar doğruluğu 2 fotoğraftan hesaplanmıştır.
 
-| Varyant | Eşik | Ayar | Test (9) |
-|---|---|---|---|
-| Dikdörtgen ROI, kenar oranı (`rois.json`) | 0.23 | %87.4 | %82.3 |
-| Dikdörtgen + medyan 5 | 0.24 | %87.4 | %81.4 |
-| Eğik çokgen ROI | 0.24 | %88.3 | %82.6 |
-| Eğik çokgen + medyan 5 | 0.26 | %89.2 | %83.8 |
-| **Eğik çokgen + boş referans (seçilen)** | **0.05** | **%93.2** | **%90.1** |
+| Varyant | Eşik | Ayar | Test (37 yer) | Test (izlenen 36 yer) |
+|---|---|---|---|---|
+| Dikdörtgen ROI, kenar oranı (`rois.json`) | 0.23 | %87.4 | %82.3 | %82.7 |
+| Dikdörtgen + medyan 5 | 0.24 | %87.4 | %81.4 | %81.2 |
+| Eğik çokgen ROI | 0.24 | %88.3 | %82.6 | %83.0 |
+| Eğik çokgen + medyan 5 | 0.26 | %89.2 | %83.8 | %84.0 |
+| **Eğik çokgen + boş referans (seçilen)** | **0.05** | **%93.2** | **%90.1** | **%91.7** |
 
 **Kenar oranı yöntemi** (ilk plan): ön işlenmiş görüntüdeki beyaz piksel oranı eşikle karşılaştırılır. En iyi hâli %83.8 test doğruluğu, 32 yanlış boş verdi. Hataların çoğu her fotoğrafta aynı park yerlerinde tekrar ediyordu: kaldırım ve çim kenarındaki yerler boşken "dolu", koyu renkli araçlar ve ağacın örttüğü araçlar "boş" çıkıyordu.
 
-**Boş referans yöntemi:** Her park yerinin gri ton değişkenliği, aynı kameradan çekilmiş boş otopark fotoğrafındaki aynı park yeriyle karşılaştırılır. Kaldırım, çim ve ağaç gibi her zaman orada olan dokular referansta da bulunduğu için birbirini götürür; koyu araçlar da asfalttan farklı olduğu için yakalanır. Yanlış boş sayısı 32'den 9'a indi. Eşik seçimi kararlıdır: test setinde 0.04–0.10 arasındaki her eşik %88'in üzerinde sonuç verir.
+**Boş referans yöntemi:** Her park yerinin gri ton değişkenliği, aynı kameradan çekilmiş boş otopark fotoğrafındaki aynı park yeriyle karşılaştırılır. Kaldırım, çim ve ağaç gibi her zaman orada olan dokular referansta da bulunduğu için birbirini götürür; koyu araçlar da asfalttan farklı olduğu için yakalanır.
 
-Ayrıca gölge etkisini azaltmak için yüksek frekanslı doku ölçüsü denenmiş, ancak ayar setinde boş güneşli fotoğraf olmadığı için eşik ayarlanamamış ve sonuç kötüleşmiştir (%72–75); bu yöntem kullanılmamıştır.
+**İzlenmeyen park yeri:** 18 numaralı yer, kenar oranı ve referans yöntemlerinin ikisinde de her fotoğrafta yanlış sınıflanıyordu (referans yönteminde 6 fotoğrafın 5'inde). Boş referans fotoğrafında bu yerin alanının yaklaşık %48'i ağaç tepesiyle kaplıdır (`python dataset/yaprak_orani.py`); araç kameradan görünmez. Gerçek sistemlerde kurulum sırasında görünmeyen yerler işaretlenir; bu yer de ROI dosyasında `"visible": false` yapılmış, gri çizilir ve boş yer sayacına katılmaz ("Boş: X / 36"). Bu karar etiketlere değil, referans fotoğraftaki görünürlüğe dayanır. Yaprak oranı %35 olan 34 numaralı yer izlenmeye devam eder.
+
+**Denenip kullanılmayanlar:**
+- *Yüksek frekanslı doku (gölgeye dayanıklılık için):* Ayar setinde boş güneşli fotoğraf olmadığı için eşik ayarlanamadı; sonuç %72–75'e düştü.
+- *Birden fazla boş referans (karedeki ışığa en yakın olanı seçmek):* Çapraz doğrulamada %88.3 ile tek referanstan (%89.7) kötü çıktı. Elde sadece 4 boş fotoğraf var ve bunlardan yalnızca biri güneşli; yöntem daha fazla boş fotoğrafla yeniden denenmelidir.
 
 ### Gözlenen hata kaynakları
 
-- **Güneşli havada ağaç gölgeleri:** Referans fotoğraf yağmurlu ve gölgesizdir. Güneşli boş fotoğrafta (`2012-12-24_18_25_14.jpg`) ağaç gölgesi düşen 12 boş park yeri "dolu" sayılmıştır. 24 yanlış dolu hatanın 12'si bu tek fotoğraftandır.
-- **Ağaç altı park yerleri:** Sağdaki ağaç altı yerlerde araç yaprakların arkasında kaldığında karar güvenilmezdir.
-- **Tek referans:** Referans tek bir ışık koşulunu temsil eder; ışık koşulu referanstan ne kadar farklıysa hata o kadar artar (yağmurlu %94.6, güneşli %87.4).
+- **Güneşli havada ağaç gölgeleri:** Referans fotoğraf yağmurlu ve gölgesizdir. Güneşli boş fotoğrafta (`2012-12-24_18_25_14.jpg`) ağaç gölgesi düşen 11 boş park yeri "dolu" sayılmıştır; 21 yanlış dolu hatanın yarısından fazlası bu tek fotoğraftandır.
+- **Islak zemin ve akşam ışığı:** Su birikintileri ve ıslak asfalt doku oluşturur; bu fotoğraflardaki yanlış dolu kararların puanları eşiğin hemen üstündedir (0.051–0.073).
+- **Ağaç arkasındaki araçlar:** Sağdaki ve soldaki ağaçların yaprakları aracın bir kısmını örttüğünde karar güvenilmezdir.
+- **Etiketlenmemiş araçlar:** Fotoğraflardaki bazı araçlar (ör. ağaçların arkasında, yol kenarında) PKLot'un etiketlediği 37 yerin dışındadır; sistem bu araçlara bakmaz. Bu bir hata değil, ROI kapsamıdır.
 
 ### Sonraki adımlar için öneriler
 
-- Her ışık koşulu için ayrı boş referans (ör. güneşli öğlen, akşam, bulutlu) kullanmak ve karede en yakın parlaklıktaki referansı seçmek. Bu, gölge hatalarını doğrudan hedefler.
-- Ayar setine boş ve güneşli fotoğraflar eklemek; şu anki ayar setinde boş fotoğraf yalnızca referansın kendisidir.
-- Kamera konumu değiştiğinde ROI ile birlikte boş referansın da yeniden çekilmesi gerekir; ekip kendi kamerasında bu iki dosyayı birlikte hazırlamalı.
+- Farklı ışık koşullarında (güneşli öğlen, akşam, ıslak zemin) daha fazla boş otopark fotoğrafı toplayıp çoklu referans yöntemini yeniden denemek. Bu, gölge ve ıslak zemin hatalarını doğrudan hedefler.
+- Kamera konumu değiştiğinde ROI, boş referans ve görünmeyen yerler birlikte yeniden belirlenmelidir (`roi_selector.py`, `yaprak_orani.py`).
 - S2, S3, S5–S7 için ekip kendi görüntülerini çekmeli.
