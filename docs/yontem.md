@@ -83,6 +83,10 @@ Medyan parlaklığa bölmek, iki fotoğraf arasındaki genel ışık farkını d
 
 Ağaç tepesi gibi kalıcı bir engelin altında kalan park yerleri kameradan görünmez; bu yerlerde hiçbir yöntem güvenilir karar veremez. ROI dosyasında böyle bir yer `"visible": false` ile işaretlenir: durumu "bilinmiyor" olarak döner, gri çizilir ve boş yer sayacına katılmaz. Karar için `dataset/yaprak_orani.py`, boş referans fotoğrafta her park yerinin yaprakla kaplı oranını ölçer. PKLot UFPR04'te 18 numaralı yer (%48 kaplı) izlenmemektedir.
 
+### 4d. Öğrenen model (isteğe bağlı)
+
+`--model` seçeneği ile karar, tek bir eşik yerine küçük bir **lojistik regresyon** modeliyle verilir. Model her park yeri için beş ölçümün boş referansa göre farkını kullanır: doku, kenar oranı, parlaklık, renk ortalaması (Lab a/b) ve renk sapması. Çıktısı dolu olma olasılığıdır; 0.5'in üstü DOLU sayılır. Model `tests/model_egit.py` ile NumPy kullanılarak eğitilir ve `dataset/model.json` dosyasına kaydedilir; çalışırken ek kütüphane gerekmez. Fotoğraf bazında çapraz doğrulamada %94.2 doğruluk verir (aynı fotoğraflarda doku eşiği %92.4), ancak yanlış boş sayısını artırır ve sadece bu kamera için eğitilmiştir (ayrıntı: `docs/test_plani.md`).
+
 ### 5. Sayaç ve görselleştirme
 
 - Boş alanlar yeşil, dolu alanlar kırmızı çerçeve ile çizilir.

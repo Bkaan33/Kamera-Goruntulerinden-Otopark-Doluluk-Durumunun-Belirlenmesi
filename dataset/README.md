@@ -129,6 +129,10 @@ veya `--reference` ile verin; referans olmadan çalıştırmak için `--no-refer
 
 18 numaralı park yeri `"visible": false` ile işaretlidir: büyük ağacın tepesi
 altında kaldığı için kameradan görünmez, gri çizilir ve sayaca katılmaz.
+`model.json`, isteğe bağlı öğrenen modeldir (`python detector/main.py --source ... --model`).
+`python tests/model_egit.py` ile bu klasördeki etiketlerden yeniden eğitilir ve
+çapraz doğrulamayla ölçülür. Sadece bu kamera (UFPR04) için geçerlidir.
+
 Kendi kameranızda görünmeyen yerleri bulmak için:
 `python dataset/yaprak_orani.py --rois dataset/kendi_rois.json --reference <boş foto> --preview sonuclar/yaprak.png`
 

@@ -13,6 +13,9 @@
     # Test için tahminleri evaluate.py formatında kaydet
     python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg --no-show --save-json sonuclar/otopark.json --scenario S1
 
+    # Öğrenen model ile (tests/model_egit.py ile eğitilir)
+    python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg --model
+
     # Boş referans olmadan, sadece kenar oranıyla
     python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg --no-reference
 
@@ -29,7 +32,7 @@ import cv2
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from parking_detector import (VARSAYILAN_MEDYAN, VARSAYILAN_ROI_DOSYASI,  # noqa: E402
                               ParkingDetector, ROIHatasi, bos_sayisi, izlenen_sayisi,
-                              load_rois,
+                              VARSAYILAN_MODEL_DOSYASI, load_rois, model_oku,
                               referans_oku, referans_yolu, save_predictions)
 
 YESIL = (0, 200, 0)
@@ -62,7 +65,7 @@ def ciz(frame, sonuclar, esik, fps=None, yontem="oran"):
 
 
 def yontem_adi(detector):
-    return "referans" if detector.referansli else "oran"
+    return "model" if detector.model else ("referans" if detector.referansli else "oran")
 
 
 def tus_isle(tus, detector):
@@ -166,6 +169,8 @@ def main():
                     "(varsayılan: ROI dosyasındaki reference_image)")
     ap.add_argument("--no-reference", action="store_true",
                     help="Boş referansı kullanma, sadece kenar oranına bak")
+    ap.add_argument("--model", nargs="?", const=str(VARSAYILAN_MODEL_DOSYASI),
+                    help="Lojistik regresyon modelini kullan (varsayılan dosya: dataset/model.json)")
     ap.add_argument("--median", type=int, default=VARSAYILAN_MEDYAN,
                     help="Eşikleme sonrası medyan filtre (0 = kapalı)")
     ap.add_argument("--history", type=int, default=5, help="Video için çoğunluk oyu kare sayısı")
@@ -194,10 +199,23 @@ def main():
                 return 1
             print(f"Boş referans: {Path(ref_yolu).name}")
 
+    model = None
+    if args.model:
+        if referans is None:
+            print("Hata: --model boş referans gerektirir (ROI dosyasında reference_image "
+                  "veya --reference).")
+            return 1
+        try:
+            model = model_oku(args.model)
+        except ROIHatasi as e:
+            print(f"Hata: {e}")
+            return 1
+        print(f"Model: {Path(args.model).name}")
+
     fotograf = Path(args.source).suffix.lower() in GORUNTU_UZANTILARI
     detector = ParkingDetector(rois, esik=args.threshold,
                                gecmis=1 if fotograf else max(args.history, 1),
-                               medyan=args.median, referans=referans)
+                               medyan=args.median, referans=referans, model=model)
     try:
         return fotograf_isle(args, detector) if fotograf else video_isle(args, detector)
     finally:

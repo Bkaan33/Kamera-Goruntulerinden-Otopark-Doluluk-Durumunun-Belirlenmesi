@@ -128,6 +128,17 @@ Her satırda eşik sadece ayar fotoğraflarına göre seçilmiştir (`python tes
 
 **İzlenmeyen park yeri:** 18 numaralı yer, kenar oranı ve referans yöntemlerinin ikisinde de her fotoğrafta yanlış sınıflanıyordu (referans yönteminde 6 fotoğrafın 5'inde). Boş referans fotoğrafında bu yerin alanının yaklaşık %48'i ağaç tepesiyle kaplıdır (`python dataset/yaprak_orani.py`); araç kameradan görünmez. Gerçek sistemlerde kurulum sırasında görünmeyen yerler işaretlenir; bu yer de ROI dosyasında `"visible": false` yapılmış, gri çizilir ve boş yer sayacına katılmaz ("Boş: X / 36"). Bu karar etiketlere değil, referans fotoğraftaki görünürlüğe dayanır. Yaprak oranı %35 olan 34 numaralı yer izlenmeye devam eder.
 
+**Öğrenen model (isteğe bağlı, `--model`):** Elle tek bir eşik koymak yerine beş ölçümü (doku, kenar oranı, parlaklık, renk ortalaması ve renk sapmasının boş referansa göre farkları) birlikte kullanan küçük bir lojistik regresyon modeli eğitilmiştir (`python tests/model_egit.py`, sadece NumPy). Model ayrı bir test seti bırakmadan 11 fotoğrafın hepsiyle eğitildiği için başarısı **fotoğraf bazında çapraz doğrulama** ile ölçülmüştür: her fotoğraf, o fotoğrafı hiç görmemiş modelle değerlendirilir.
+
+| Yöntem (izlenen 36 yer, 11 fotoğraf, çapraz doğrulama) | Doğruluk | Yanlış boş | Yanlış dolu |
+|---|---|---|---|
+| Doku farkı, eşik 0.05 (varsayılan) | %92.4* | 7 | 23 |
+| Öğrenen model (düzenleme 1.0) | **%94.2** | 12 | 11 |
+
+\* Sabit 0.05 eşiğiyle aynı 11 fotoğrafta (eşik, ayar setinden seçildiği için bu satır tam bağımsız değildir). Eşik her turda yeniden seçildiğinde %90.9.
+
+Model toplam hatayı 30'dan 23'e indirir (%92.4 → %94.2); ıslak zeminli boş otopark (`2012-12-22_19_20_16`) ve önünde çalı olan araç gibi hataları düzeltir. Düzenleme gücü 0.1–10 arasında değiştirildiğinde sonuç %93.4–94.2 arasında kalır. Bedeli: test planına göre en kötü hata türü olan **yanlış boş** 7'den 12'ye çıkar. Ayrıca 11 fotoğrafın hepsi aynı kameradandır; farklı bir otopark veya kamerada model yeniden eğitilmelidir. Bu nedenlerle varsayılan yöntem doku eşiği olarak bırakılmış, model seçenek olarak eklenmiştir. Model eğitimde gördüğü fotoğraflarda neredeyse hatasız göründüğünden, gözle kontrol için `python tests/model_egit.py --gorsel` ile her fotoğrafı onu görmemiş modelle çizdirin (`sonuclar/model_cv/`).
+
 **Denenip kullanılmayanlar:**
 - *Yüksek frekanslı doku (gölgeye dayanıklılık için):* Ayar setinde boş güneşli fotoğraf olmadığı için eşik ayarlanamadı; sonuç %72–75'e düştü.
 - *Birden fazla boş referans (karedeki ışığa en yakın olanı seçmek):* Çapraz doğrulamada %88.3 ile tek referanstan (%89.7) kötü çıktı. Elde sadece 4 boş fotoğraf var ve bunlardan yalnızca biri güneşli; yöntem daha fazla boş fotoğrafla yeniden denenmelidir.
@@ -142,5 +153,6 @@ Her satırda eşik sadece ayar fotoğraflarına göre seçilmiştir (`python tes
 ### Sonraki adımlar için öneriler
 
 - Farklı ışık koşullarında (güneşli öğlen, akşam, ıslak zemin) daha fazla boş otopark fotoğrafı toplayıp çoklu referans yöntemini yeniden denemek. Bu, gölge ve ıslak zemin hatalarını doğrudan hedefler.
+- Daha fazla etiketli fotoğrafla öğrenen modeli yeniden eğitip ayrı bir test setinde ölçmek; o zaman varsayılan yöntem olarak değerlendirilebilir.
 - Kamera konumu değiştiğinde ROI, boş referans ve görünmeyen yerler birlikte yeniden belirlenmelidir (`roi_selector.py`, `yaprak_orani.py`).
 - S2, S3, S5–S7 için ekip kendi görüntülerini çekmeli.

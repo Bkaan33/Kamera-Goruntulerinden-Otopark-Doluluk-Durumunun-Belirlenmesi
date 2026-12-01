@@ -31,6 +31,8 @@ olarak döner, gri çizilir ve boş yer sayacına katılmaz.
      referanstaki aynı park yerininkiyle karşılaştırılır. Fark > doku eşiği → DOLU.
      Kaldırım, çim ve ağaç gibi her zaman orada olan dokular referansta da
      bulunduğu için birbirini götürür; koyu renkli araçlar da yakalanır.
+  3. Model (isteğe bağlı, --model): doku, kenar oranı, parlaklık ve renk
+     farklarını birlikte kullanan lojistik regresyon (tests/model_egit.py).
 """
 
 import json
@@ -59,6 +61,10 @@ VARSAYILAN_ESIK = 0.26
 # Boş referans yönteminde doku farkı eşiği. 0.05, PKLot UFPR04'ün dolu ayar
 # fotoğraflarında seçildi (bkz. docs/test_plani.md).
 VARSAYILAN_DOKU_ESIK = 0.05
+
+# Model yönteminde (isteğe bağlı) dolu olma olasılığı eşiği ve varsayılan model dosyası.
+MODEL_ESIK = 0.5
+VARSAYILAN_MODEL_DOSYASI = DATASET_KLASORU / "model.json"
 
 # Eşiklemeden sonra küçük beyaz noktaları temizleyen medyan filtre çekirdeği.
 # 0 verilirse uygulanmaz.
@@ -131,6 +137,24 @@ def referans_oku(yol):
     return goruntu
 
 
+def model_oku(yol=VARSAYILAN_MODEL_DOSYASI):
+    """tests/model_egit.py'nin yazdığı lojistik regresyon modelini okur."""
+    try:
+        with open(yol, encoding="utf-8") as f:
+            model = json.load(f)
+        for anahtar in ("mean", "std", "coef", "intercept"):
+            model[anahtar]  # noqa: B018 - eksikse KeyError
+    except (OSError, ValueError, KeyError) as e:
+        raise ROIHatasi(f"Model dosyası okunamadı ({yol}): {e}") from e
+    return model
+
+
+def model_olasiligi(model, x):
+    z = [(v - m) / s for v, m, s in zip(x, model["mean"], model["std"])]
+    t = model["intercept"] + sum(c * v for c, v in zip(model["coef"], z))
+    return 1.0 / (1.0 + float(np.exp(-t)))
+
+
 def kose_noktalari(roi):
     """Çizim için köşeler: çokgen varsa onun, yoksa dikdörtgenin köşeleri."""
     if "points" in roi:
@@ -146,22 +170,28 @@ class ParkingDetector:
     kararların çoğunluğuna göre verilir; anlık titremeler engellenir.
     """
 
-    def __init__(self, rois, esik=None, gecmis=1, medyan=VARSAYILAN_MEDYAN, referans=None):
+    def __init__(self, rois, esik=None, gecmis=1, medyan=VARSAYILAN_MEDYAN, referans=None,
+                 model=None):
         self.rois = rois
         self.medyan = medyan
         self._maskeler = {}
         self._gecmis = {r["id"]: deque(maxlen=gecmis) for r in rois}
         self._kontrol_edilen_boyut = None
-        self._referans_doku = None
+        self._referans = None
+        self.model = None
+        if model is not None and referans is None:
+            raise ValueError("Model yöntemi boş referans fotoğrafı gerektirir.")
         if referans is not None:
-            self._referans_doku = self._doku_hesapla(referans)
+            self._referans = self.ozellikler(referans)
+        self.model = model
         if esik is None:
-            esik = VARSAYILAN_DOKU_ESIK if self.referansli else VARSAYILAN_ESIK
+            esik = (MODEL_ESIK if self.model else
+                    VARSAYILAN_DOKU_ESIK if self.referansli else VARSAYILAN_ESIK)
         self.esik = esik
 
     @property
     def referansli(self):
-        return self._referans_doku is not None
+        return self._referans is not None
 
     def _parca_ve_maske(self, roi, h_img, w_img):
         x1, y1 = max(roi["x"], 0), max(roi["y"], 0)
@@ -169,21 +199,54 @@ class ParkingDetector:
         y2 = max(min(roi["y"] + roi["height"], h_img), y1)
         return (slice(y1, y2), slice(x1, x2)), self._maske(roi, x1, y1, (y2 - y1, x2 - x1))
 
-    def _doku_hesapla(self, frame):
-        """Her park yeri için gri ton standart sapması / görüntünün medyan parlaklığı."""
+    def ozellikler(self, frame):
+        """Her park yeri için ham ölçümler (id -> sözlük):
+        oran: ön işlenmiş görüntüde beyaz piksel oranı
+        doku: gri ton standart sapması / görüntünün medyan parlaklığı
+        parlak: ortalama gri ton / görüntünün medyan parlaklığı
+        a, b, renk_sd: Lab renk uzayında a ve b ortalamaları, a ve b sapmalarının toplamı
+        """
+        if frame is None or frame.size == 0:
+            raise ValueError("Boş kare alındı.")
+        islenmis = preprocess_image(frame)
+        if self.medyan and self.medyan > 1:
+            islenmis = cv2.medianBlur(islenmis, self.medyan | 1)
         gri = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 0)
         medyan_parlaklik = max(float(np.median(gri)), 1.0)
+        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB) if self.model or self._referans is None \
+            else None
         h_img, w_img = gri.shape[:2]
-        doku = {}
+        self._sinirlari_kontrol_et(h_img, w_img)
+
+        sonuc = {}
         for roi in self.rois:
             dilim, maske = self._parca_ve_maske(roi, h_img, w_img)
-            parca = gri[dilim]
+            parca = islenmis[dilim]
             if parca.size == 0:
-                doku[roi["id"]] = 0.0
+                sonuc[roi["id"]] = dict(oran=0.0, doku=0.0, parlak=1.0, a=0.0, b=0.0, renk_sd=0.0)
                 continue
-            _, sapma = cv2.meanStdDev(parca, mask=maske)
-            doku[roi["id"]] = float(sapma[0][0]) / medyan_parlaklik
-        return doku
+            if maske is None:
+                oran = cv2.countNonZero(parca) / parca.size
+            else:
+                alan = cv2.countNonZero(maske)
+                oran = cv2.countNonZero(cv2.bitwise_and(parca, maske)) / alan if alan else 0.0
+            ort, sapma = cv2.meanStdDev(gri[dilim], mask=maske)
+            olcum = dict(oran=oran, doku=float(sapma[0][0]) / medyan_parlaklik,
+                         parlak=float(ort[0][0]) / medyan_parlaklik)
+            if lab is not None:
+                l_ort, l_sapma = cv2.meanStdDev(lab[dilim], mask=maske)
+                olcum.update(a=float(l_ort[1][0]), b=float(l_ort[2][0]),
+                             renk_sd=float(l_sapma[1][0] + l_sapma[2][0]))
+            sonuc[roi["id"]] = olcum
+        return sonuc
+
+    def model_ozellikleri(self, olcum, ref):
+        """Model girdisi: karedeki ölçümlerin boş referanstaki aynı park yerine göre farkları."""
+        return [olcum["doku"] - ref["doku"],
+                olcum["oran"] - ref["oran"],
+                abs(float(np.log(max(olcum["parlak"], 1e-6) / max(ref["parlak"], 1e-6)))),
+                abs(olcum["a"] - ref["a"]) + abs(olcum["b"] - ref["b"]),
+                olcum["renk_sd"] - ref["renk_sd"]]
 
     def _sinirlari_kontrol_et(self, yukseklik, genislik):
         """ROI'ler görüntünün dışına taşıyorsa bir kez uyarır."""
@@ -212,30 +275,20 @@ class ParkingDetector:
     def detect(self, frame):
         """Bir kareyi işler. Her alan için {"id", "occupied", "ratio", "score", "points"}
         döndürür. "score" kararda kullanılan değerdir: referans yoksa kenar oranı,
-        varsa boş referansa göre doku farkı."""
-        if frame is None or frame.size == 0:
-            raise ValueError("Boş kare alındı.")
-
-        islenmis = preprocess_image(frame)
-        if self.medyan and self.medyan > 1:
-            islenmis = cv2.medianBlur(islenmis, self.medyan | 1)
-        h_img, w_img = islenmis.shape[:2]
-        self._sinirlari_kontrol_et(h_img, w_img)
-
-        doku = self._doku_hesapla(frame) if self.referansli else None
+        referans varsa doku farkı, model varsa dolu olma olasılığı."""
+        olcumler = self.ozellikler(frame)
 
         sonuclar = []
         for roi in self.rois:
-            dilim, maske = self._parca_ve_maske(roi, h_img, w_img)
-            parca = islenmis[dilim]
-            if maske is None:
-                alan = parca.size
-                oran = cv2.countNonZero(parca) / alan if alan else 0.0
+            olcum = olcumler[roi["id"]]
+            oran = olcum["oran"]
+            if self.model:
+                x = self.model_ozellikleri(olcum, self._referans[roi["id"]])
+                puan = model_olasiligi(self.model, x)
+            elif self.referansli:
+                puan = olcum["doku"] - self._referans[roi["id"]]["doku"]
             else:
-                alan = cv2.countNonZero(maske)
-                oran = cv2.countNonZero(cv2.bitwise_and(parca, maske)) / alan if alan else 0.0
-
-            puan = doku[roi["id"]] - self._referans_doku[roi["id"]] if doku else oran
+                puan = oran
 
             if roi.get("visible", True):
                 gecmis = self._gecmis[roi["id"]]
