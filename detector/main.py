@@ -1,17 +1,20 @@
 """Otopark doluluk sistemi - çalıştırma dosyası (Kutay KAYA).
 
 Örnekler:
-    # Fotoğraf (ROI dosyası varsayılan olarak dataset/rois.json)
-    python detector/main.py --source dataset/otopark.jpg
+    # Fotoğraf (ROI dosyası varsayılan olarak dataset/rois_poligon.json)
+    python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg
 
     # Video (tekrar etmek için --loop)
-    python detector/main.py --source dataset/otopark.mp4
+    python detector/main.py --source otopark.mp4
 
     # Webcam (0 = varsayılan kamera), farklı ROI dosyasıyla
     python detector/main.py --source 0 --rois dataset/kamera_rois.json
 
     # Test için tahminleri evaluate.py formatında kaydet
-    python detector/main.py --source dataset/otopark.jpg --no-show --save-json sonuclar/otopark.json --scenario S1
+    python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg --no-show --save-json sonuclar/otopark.json --scenario S1
+
+    # Boş referans olmadan, sadece kenar oranıyla
+    python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg --no-reference
 
 Pencerede: q veya ESC = çıkış, + / - = eşiği değiştir, boşluk = duraklat (video).
 """
@@ -24,29 +27,29 @@ from pathlib import Path
 import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from parking_detector import (VARSAYILAN_ESIK, VARSAYILAN_ROI_DOSYASI,  # noqa: E402
+from parking_detector import (VARSAYILAN_MEDYAN, VARSAYILAN_ROI_DOSYASI,  # noqa: E402
                               ParkingDetector, ROIHatasi, bos_sayisi, load_rois,
-                              save_predictions)
+                              referans_oku, referans_yolu, save_predictions)
 
 YESIL = (0, 200, 0)
 KIRMIZI = (0, 0, 220)
 GORUNTU_UZANTILARI = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
-def ciz(frame, sonuclar, esik, fps=None):
+def ciz(frame, sonuclar, esik, fps=None, yontem="oran"):
     """Alanları yeşil/kırmızı çizer, sayacı ve bilgileri ekrana yazar."""
     cikti = frame.copy()
     for s in sonuclar:
         renk = KIRMIZI if s["occupied"] else YESIL
         cv2.polylines(cikti, [s["points"]], True, renk, 2)
         x, y = s["points"].min(axis=0)
-        cv2.putText(cikti, f"{s['ratio']:.2f}", (int(x) + 3, int(y) + 14),
+        cv2.putText(cikti, f"{s['score']:.2f}", (int(x) + 3, int(y) + 14),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, renk, 1, cv2.LINE_AA)
 
     bos, toplam = bos_sayisi(sonuclar), len(sonuclar)
     # OpenCV Türkçe karakter (ş, ı) çizemediği için "Bos" yazılıyor
     metin = f"Bos: {bos} / {toplam}"
-    bilgi = f"esik={esik:.2f}" + (f"  fps={fps:.0f}" if fps else "")
+    bilgi = f"{yontem} esik={esik:.2f}" + (f"  fps={fps:.0f}" if fps else "")
     (tw, th), _ = cv2.getTextSize(metin, cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2)
     cv2.rectangle(cikti, (10, 10), (30 + max(tw, 140), 45 + th), (40, 40, 40), -1)
     cv2.putText(cikti, metin, (20, 20 + th), cv2.FONT_HERSHEY_SIMPLEX, 1.0,
@@ -56,6 +59,10 @@ def ciz(frame, sonuclar, esik, fps=None):
     return cikti
 
 
+def yontem_adi(detector):
+    return "referans" if detector.referansli else "oran"
+
+
 def tus_isle(tus, detector):
     """Klavye kısayolları. Çıkılacaksa False döndürür."""
     if tus in (ord("q"), 27):
@@ -63,7 +70,7 @@ def tus_isle(tus, detector):
     if tus in (ord("+"), ord("=")):
         detector.esik = min(detector.esik + 0.01, 1.0)
     elif tus == ord("-"):
-        detector.esik = max(detector.esik - 0.01, 0.0)
+        detector.esik = max(detector.esik - 0.01, -1.0)
     return True
 
 
@@ -77,7 +84,7 @@ def fotograf_isle(args, detector):
         baslangic = time.perf_counter()
         sonuclar = detector.detect(frame)
         sure = (time.perf_counter() - baslangic) * 1000
-        cikti = ciz(frame, sonuclar, detector.esik)
+        cikti = ciz(frame, sonuclar, detector.esik, yontem=yontem_adi(detector))
 
         if args.show:
             cv2.imshow("Otopark Doluluk", cikti)
@@ -118,7 +125,7 @@ def video_isle(args, detector):
             sonuclar = detector.detect(frame)
             gecen = max(time.perf_counter() - baslangic, 1e-6)
             fps = 0.9 * fps + 0.1 * (1 / gecen) if fps else 1 / gecen
-            cikti = ciz(frame, sonuclar, detector.esik, fps)
+            cikti = ciz(frame, sonuclar, detector.esik, fps, yontem_adi(detector))
 
             if args.output:
                 if yazici is None:
@@ -148,8 +155,15 @@ def main():
     ap = argparse.ArgumentParser(description="Kamera görüntülerinden otopark doluluk tespiti")
     ap.add_argument("--source", required=True, help="Fotoğraf, video yolu veya kamera numarası (0)")
     ap.add_argument("--rois", default=str(VARSAYILAN_ROI_DOSYASI),
-                    help="ROI dosyası (varsayılan: dataset/rois.json)")
-    ap.add_argument("--threshold", type=float, default=VARSAYILAN_ESIK, help="Doluluk eşiği (0-1)")
+                    help="ROI dosyası (varsayılan: dataset/rois_poligon.json)")
+    ap.add_argument("--threshold", type=float,
+                    help="Doluluk eşiği (varsayılan: oran için 0.26, referans için 0.05)")
+    ap.add_argument("--reference", help="Aynı kameradan boş otopark fotoğrafı "
+                    "(varsayılan: ROI dosyasındaki reference_image)")
+    ap.add_argument("--no-reference", action="store_true",
+                    help="Boş referansı kullanma, sadece kenar oranına bak")
+    ap.add_argument("--median", type=int, default=VARSAYILAN_MEDYAN,
+                    help="Eşikleme sonrası medyan filtre (0 = kapalı)")
     ap.add_argument("--history", type=int, default=5, help="Video için çoğunluk oyu kare sayısı")
     ap.add_argument("--output", help="Çıktıyı kaydet (fotoğraf veya .mp4)")
     ap.add_argument("--save-json", help="Tahminleri evaluate.py formatında kaydet (sadece fotoğraf)")
@@ -165,9 +179,21 @@ def main():
         return 1
     print(f"{len(rois)} park alanı yüklendi.")
 
+    referans = None
+    if not args.no_reference:
+        ref_yolu = args.reference or referans_yolu(args.rois)
+        if ref_yolu:
+            try:
+                referans = referans_oku(ref_yolu)
+            except ROIHatasi as e:
+                print(f"Hata: {e}")
+                return 1
+            print(f"Boş referans: {Path(ref_yolu).name}")
+
     fotograf = Path(args.source).suffix.lower() in GORUNTU_UZANTILARI
     detector = ParkingDetector(rois, esik=args.threshold,
-                               gecmis=1 if fotograf else max(args.history, 1))
+                               gecmis=1 if fotograf else max(args.history, 1),
+                               medyan=args.median, referans=referans)
     try:
         return fotograf_isle(args, detector) if fotograf else video_isle(args, detector)
     finally:

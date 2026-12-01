@@ -12,6 +12,21 @@ ROI dosyası (dataset/rois.json) formatı:
     }
 Koordinatlar piksel cinsindendir; (x, y) park yerinin sol üst köşesidir.
 Aynı kamera açısı ve görüntü boyutu için geçerlidir.
+
+İsteğe bağlı "points" alanı eğik park yerinin köşelerini verir:
+    {"id": 0, "x": 18, "y": 396, "width": 90, "height": 96,
+     "points": [[x1, y1], [x2, y2], [x3, y3], [x4, y4]]}
+"points" varsa sayım sadece bu çokgenin içinde yapılır; yoksa dikdörtgenin
+tamamı kullanılır. dataset/rois_poligon.json bu biçimdedir.
+
+İki karar yöntemi vardır:
+  1. Kenar oranı (varsayılan): ön işlenmiş görüntüde beyaz piksel oranı > eşik → DOLU.
+  2. Boş referansla karşılaştırma: ROI dosyasında "reference_image" (aynı kameradan,
+     tamamen boş otopark fotoğrafı) varsa veya referans verilirse, her park yerinin
+     gri ton değişkenliği (standart sapma / görüntünün medyan parlaklığı) boş
+     referanstaki aynı park yerininkiyle karşılaştırılır. Fark > doku eşiği → DOLU.
+     Kaldırım, çim ve ağaç gibi her zaman orada olan dokular referansta da
+     bulunduğu için birbirini götürür; koyu renkli araçlar da yakalanır.
 """
 
 import json
@@ -27,12 +42,23 @@ PREPROCESSING_KLASORU = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(PREPROCESSING_KLASORU))
 from preprocessing import preprocess_image  # noqa: E402
 
-VARSAYILAN_ROI_DOSYASI = Path(__file__).resolve().parent.parent / "dataset" / "rois.json"
+DATASET_KLASORU = Path(__file__).resolve().parent.parent / "dataset"
+VARSAYILAN_ROI_DOSYASI = DATASET_KLASORU / "rois_poligon.json"
+if not VARSAYILAN_ROI_DOSYASI.exists():
+    VARSAYILAN_ROI_DOSYASI = DATASET_KLASORU / "rois.json"
 
 # Beyaz piksel oranı bu değerin üzerindeyse alan DOLU sayılır.
-# Başlangıç değeridir; park çizgisi kenarları boş alanda bile ~0.15-0.20 oran verir.
-# Gerçek değer eşik setiyle belirlenecek (bkz. docs/test_plani.md).
-VARSAYILAN_ESIK = 0.25
+# 0.26 ve medyan 5, PKLot UFPR04 ayar (calibration) fotoğraflarında
+# eğik çokgen ROI'lerle seçildi (bkz. docs/test_plani.md, tests/run_all.py).
+VARSAYILAN_ESIK = 0.26
+
+# Boş referans yönteminde doku farkı eşiği. 0.05, PKLot UFPR04'ün dolu ayar
+# fotoğraflarında seçildi (bkz. docs/test_plani.md).
+VARSAYILAN_DOKU_ESIK = 0.05
+
+# Eşiklemeden sonra küçük beyaz noktaları temizleyen medyan filtre çekirdeği.
+# 0 verilirse uygulanmaz.
+VARSAYILAN_MEDYAN = 5
 
 
 class ROIHatasi(Exception):
@@ -67,12 +93,40 @@ def load_rois(yol=VARSAYILAN_ROI_DOSYASI):
         if roi["id"] in gorulen_idler:
             raise ROIHatasi(f"Aynı id birden fazla kez kullanılmış: {roi['id']}")
         gorulen_idler.add(roi["id"])
+        if "points" in a:
+            try:
+                noktalar = np.array(a["points"], dtype=np.int32).reshape(-1, 2)
+            except (TypeError, ValueError):
+                raise ROIHatasi(f"{i}. alanın 'points' değeri hatalı: {a['points']}") from None
+            if len(noktalar) < 3:
+                raise ROIHatasi(f"{i}. alanın çokgeni en az 3 köşe içermeli.")
+            roi["points"] = noktalar
         rois.append(roi)
     return rois
 
 
+def referans_yolu(roi_yolu):
+    """ROI dosyasındaki "reference_image" alanını (dosyaya göre göreli) çözer; yoksa None."""
+    try:
+        with open(roi_yolu, encoding="utf-8") as f:
+            ham = json.load(f)
+    except (OSError, ValueError):
+        return None
+    ad = ham.get("reference_image") if isinstance(ham, dict) else None
+    return (Path(roi_yolu).resolve().parent / ad) if ad else None
+
+
+def referans_oku(yol):
+    goruntu = cv2.imread(str(yol))
+    if goruntu is None:
+        raise ROIHatasi(f"Boş referans fotoğrafı okunamadı: {yol}")
+    return goruntu
+
+
 def kose_noktalari(roi):
-    """Çizim için dikdörtgenin dört köşesi."""
+    """Çizim için köşeler: çokgen varsa onun, yoksa dikdörtgenin köşeleri."""
+    if "points" in roi:
+        return roi["points"]
     x, y, w, h = roi["x"], roi["y"], roi["width"], roi["height"]
     return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], dtype=np.int32)
 
@@ -84,11 +138,44 @@ class ParkingDetector:
     kararların çoğunluğuna göre verilir; anlık titremeler engellenir.
     """
 
-    def __init__(self, rois, esik=VARSAYILAN_ESIK, gecmis=1):
+    def __init__(self, rois, esik=None, gecmis=1, medyan=VARSAYILAN_MEDYAN, referans=None):
         self.rois = rois
-        self.esik = esik
+        self.medyan = medyan
+        self._maskeler = {}
         self._gecmis = {r["id"]: deque(maxlen=gecmis) for r in rois}
         self._kontrol_edilen_boyut = None
+        self._referans_doku = None
+        if referans is not None:
+            self._referans_doku = self._doku_hesapla(referans)
+        if esik is None:
+            esik = VARSAYILAN_DOKU_ESIK if self.referansli else VARSAYILAN_ESIK
+        self.esik = esik
+
+    @property
+    def referansli(self):
+        return self._referans_doku is not None
+
+    def _parca_ve_maske(self, roi, h_img, w_img):
+        x1, y1 = max(roi["x"], 0), max(roi["y"], 0)
+        x2 = max(min(roi["x"] + roi["width"], w_img), x1)
+        y2 = max(min(roi["y"] + roi["height"], h_img), y1)
+        return (slice(y1, y2), slice(x1, x2)), self._maske(roi, x1, y1, (y2 - y1, x2 - x1))
+
+    def _doku_hesapla(self, frame):
+        """Her park yeri için gri ton standart sapması / görüntünün medyan parlaklığı."""
+        gri = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        medyan_parlaklik = max(float(np.median(gri)), 1.0)
+        h_img, w_img = gri.shape[:2]
+        doku = {}
+        for roi in self.rois:
+            dilim, maske = self._parca_ve_maske(roi, h_img, w_img)
+            parca = gri[dilim]
+            if parca.size == 0:
+                doku[roi["id"]] = 0.0
+                continue
+            _, sapma = cv2.meanStdDev(parca, mask=maske)
+            doku[roi["id"]] = float(sapma[0][0]) / medyan_parlaklik
+        return doku
 
     def _sinirlari_kontrol_et(self, yukseklik, genislik):
         """ROI'ler görüntünün dışına taşıyorsa bir kez uyarır."""
@@ -103,29 +190,52 @@ class ParkingDetector:
                   f"dışına taşıyor: {tasanlar[:10]}. ROI dosyası bu görüntü boyutu "
                   f"için hazırlanmamış olabilir.")
 
+    def _maske(self, roi, x1, y1, sekil):
+        """Çokgen ROI için kırpılmış parçaya göre maske (önbellekli)."""
+        if "points" not in roi or 0 in sekil:
+            return None
+        anahtar = (roi["id"], x1, y1, sekil)
+        if anahtar not in self._maskeler:
+            maske = np.zeros(sekil, np.uint8)
+            cv2.fillPoly(maske, [roi["points"] - [x1, y1]], 255)
+            self._maskeler[anahtar] = maske
+        return self._maskeler[anahtar]
+
     def detect(self, frame):
-        """Bir kareyi işler. Her alan için {"id", "occupied", "ratio", "points"} döndürür."""
+        """Bir kareyi işler. Her alan için {"id", "occupied", "ratio", "score", "points"}
+        döndürür. "score" kararda kullanılan değerdir: referans yoksa kenar oranı,
+        varsa boş referansa göre doku farkı."""
         if frame is None or frame.size == 0:
             raise ValueError("Boş kare alındı.")
 
         islenmis = preprocess_image(frame)
+        if self.medyan and self.medyan > 1:
+            islenmis = cv2.medianBlur(islenmis, self.medyan | 1)
         h_img, w_img = islenmis.shape[:2]
         self._sinirlari_kontrol_et(h_img, w_img)
 
+        doku = self._doku_hesapla(frame) if self.referansli else None
+
         sonuclar = []
         for roi in self.rois:
-            x1, y1 = max(roi["x"], 0), max(roi["y"], 0)
-            x2 = min(roi["x"] + roi["width"], w_img)
-            y2 = min(roi["y"] + roi["height"], h_img)
-            alan = max(x2 - x1, 0) * max(y2 - y1, 0)
-            oran = cv2.countNonZero(islenmis[y1:y2, x1:x2]) / alan if alan else 0.0
+            dilim, maske = self._parca_ve_maske(roi, h_img, w_img)
+            parca = islenmis[dilim]
+            if maske is None:
+                alan = parca.size
+                oran = cv2.countNonZero(parca) / alan if alan else 0.0
+            else:
+                alan = cv2.countNonZero(maske)
+                oran = cv2.countNonZero(cv2.bitwise_and(parca, maske)) / alan if alan else 0.0
+
+            puan = doku[roi["id"]] - self._referans_doku[roi["id"]] if doku else oran
 
             gecmis = self._gecmis[roi["id"]]
-            gecmis.append(oran > self.esik)
+            gecmis.append(puan > self.esik)
             dolu = sum(gecmis) > len(gecmis) / 2
 
             sonuclar.append({"id": roi["id"], "occupied": dolu,
-                             "ratio": round(oran, 4), "points": kose_noktalari(roi)})
+                             "ratio": round(oran, 4), "score": round(puan, 4),
+                             "points": kose_noktalari(roi)})
         return sonuclar
 
 
@@ -140,7 +250,8 @@ def save_predictions(sonuclar, goruntu_adi, yol, senaryo=None):
     veri = {"image": goruntu_adi}
     if senaryo:
         veri["scenario"] = senaryo
-    veri["spots"] = [{"id": s["id"], "occupied": s["occupied"], "ratio": s["ratio"]}
+    veri["spots"] = [{"id": s["id"], "occupied": s["occupied"], "ratio": s["ratio"],
+                      **({"score": s["score"]} if "score" in s else {})}
                      for s in sonuclar]
     Path(yol).parent.mkdir(parents=True, exist_ok=True)
     with open(yol, "w", encoding="utf-8") as f:

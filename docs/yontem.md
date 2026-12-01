@@ -28,7 +28,15 @@ Tüm kaynaklar aynı kare işleme fonksiyonuna verilir; böylece geliştirme aş
 
 ### 2. ROI (ilgi bölgesi) tanımlama
 
-Her park alanının köşe koordinatları bir defaya mahsus fare ile işaretlenir (`cv2.setMouseCallback`) ve bir dosyaya (JSON) kaydedilir. Program her çalıştığında koordinatları bu dosyadan okur. Kamera sabit olduğu sürece ROI'lerin yeniden işaretlenmesi gerekmez.
+Park alanları `dataset/roi_selector.py` ile fareyle bir defaya mahsus işaretlenir (`cv2.setMouseCallback`) ve JSON olarak kaydedilir. Program her çalıştığında koordinatları bu dosyadan okur. Kamera sabit olduğu sürece ROI'lerin yeniden işaretlenmesi gerekmez.
+
+ROI dosyası formatı (`dataset/rois.json`):
+
+```json
+{"spots": [{"id": 0, "x": 18, "y": 396, "width": 90, "height": 96}, ...]}
+```
+
+`(x, y)` park yerinin sol üst köşesi, `width` ve `height` genişlik ve yüksekliğidir (piksel). Her park yeri için isteğe bağlı bir `points` alanı eğik park yerinin köşelerini verebilir. `points` varsa beyaz pikseller sadece bu çokgenin içinde sayılır. PKLot'ta park yerleri eğik olduğundan dikdörtgenler komşu araçları da içine alıyordu; `dataset/rois_poligon.json` kaynak annotasyonlardaki çokgenleri içerir ve varsayılan ROI dosyasıdır (`dataset/make_polygon_rois.py` ile üretilir).
 
 ### 3. Ön işleme (`preprocess_image`)
 
@@ -41,6 +49,8 @@ Her park alanının köşe koordinatları bir defaya mahsus fare ile işaretleni
 
 Ters ikili eşikleme sonucunda kenar ve doku içeren bölgeler (araçlar) beyaz, düz zemin siyah görünür.
 
+Detector, bu çıktıya ek olarak 5×5 **medyan filtre** (`cv2.medianBlur`) uygular; tek tük beyaz noktalar temizlenir. `--median 0` ile kapatılabilir. Ön işleme kodunun kendisi (`src/preprocessing.py`) değiştirilmemiştir.
+
 ### 4. Doluluk kararı
 
 Her ROI için işlenmiş görüntüdeki beyaz piksel sayısı `cv2.countNonZero` ile hesaplanır ve ROI alanına oranlanır:
@@ -51,7 +61,23 @@ doluluk_orani > esik  →  DOLU
 doluluk_orani ≤ esik  →  BOŞ
 ```
 
-Sabit piksel sayısı yerine oran kullanılması, kararın görüntü çözünürlüğünden ve ROI boyutundan bağımsız olmasını sağlar. Eşik değeri, örnek dolu ve boş alanların oran dağılımına bakılarak belirlenecek ve test aşamasında doğrulanacaktır.
+Sabit piksel sayısı yerine oran kullanılması, kararın görüntü çözünürlüğünden ve ROI boyutundan bağımsız olmasını sağlar.
+
+Bu yöntemin eşiği **0.26**'dır (PKLot UFPR04'ün 3 ayar fotoğrafında seçildi). Test fotoğraflarında dolu alanların oran medyanı 0.38, boş alanlarınki 0.14'tür. Referans fotoğrafı yoksa (`--no-reference`) bu yöntem kullanılır.
+
+### 4b. Boş referansla karşılaştırma (varsayılan)
+
+Kenar oranı yönteminde bazı park yerleri her fotoğrafta aynı şekilde yanlış sınıflanıyordu: kaldırım ve çim kenarındaki yerler boşken "dolu", koyu renkli araçlar "boş" çıkıyordu. Bunun için aynı kameradan çekilmiş **tamamen boş otopark fotoğrafı** referans olarak kullanılır. ROI dosyasında `reference_image` alanı bu fotoğrafı gösterir.
+
+Her park yeri için:
+
+```
+doku = gri ton standart sapması (park yeri içinde) / görüntünün medyan parlaklığı
+fark = doku(şu anki kare) − doku(boş referans)
+fark > 0.05  →  DOLU
+```
+
+Medyan parlaklığa bölmek, iki fotoğraf arasındaki genel ışık farkını dengeler. Kaldırım, çim ve ağaç gibi kalıcı dokular referansta da bulunduğu için farkta birbirini götürür. Eşik 0.05, ayar setinin dolu fotoğraflarında seçildi. Bu yöntem test doğruluğunu %83.8'den %90.1'e çıkarmıştır. Sınırlaması: referans tek bir ışık koşulunu temsil eder; güneşli havada ağaç gölgeleri boş yerleri "dolu" gösterebilir. Kamera konumu değişirse ROI ile birlikte referans da yeniden çekilmelidir.
 
 ### 5. Sayaç ve görselleştirme
 
@@ -71,9 +97,9 @@ Aşağıdaki durumlarda program çökmek yerine anlaşılır bir mesaj vererek s
 - ROI dosyasının eksik veya bozuk olması
 - Video akışından boş kare gelmesi
 
-## Ekibe öneri
+## Uygulanan iyileştirmeler
 
-Uyarlamalı eşikleme sonrasında küçük tuz-biber gürültüsü kalabilir. Genişletmeden önce `cv2.medianBlur(thresh, 5)` eklenmesi, tek tük beyaz noktaların boş alanı "dolu" göstermesini azaltabilir. Etkisi test aşamasında karşılaştırmalı olarak ölçülebilir.
+İlk planda öneri olarak yazılan medyan filtre, eğik çokgen ROI ve boş referansla karşılaştırma ölçülerek denenmiştir. Test doğruluğu %82.3'ten (dikdörtgen ROI, kenar oranı) %90.1'e (çokgen ROI, boş referans) çıkmıştır (ayrıntı: `docs/test_plani.md`, "Denenen yöntemler").
 
 ## Kaynaklar
 
