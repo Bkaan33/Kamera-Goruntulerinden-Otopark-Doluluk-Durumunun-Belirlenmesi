@@ -16,8 +16,26 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 
 
+VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".wmv", ".m4v"}
+
+
 def read_image(path):
-    """Windows'ta Türkçe karakter içeren dosya yollarını da okuyabilir."""
+    """Fotoğraf, video (ilk kare) veya kamera numarasından (0) kare okur.
+    Windows'ta Türkçe karakter içeren dosya yollarını da okuyabilir.
+    """
+    raw = str(path)
+    if raw.isdigit() or raw.lower().startswith(("rtsp://", "http://", "https://")) or Path(raw).suffix.lower() in VIDEO_EXTENSIONS:
+        src = int(raw) if raw.isdigit() else raw
+        cap = cv2.VideoCapture(src)
+        try:
+            if not cap.isOpened():
+                raise ValueError(f"Video/kamera açılamadı: {path}")
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                raise ValueError(f"Video/kameradan kare okunamadı: {path}")
+            return frame
+        finally:
+            cap.release()
     image = cv2.imdecode(np.frombuffer(Path(path).read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError(f"Görüntü okunamadı: {path}")
@@ -64,6 +82,8 @@ class ROIEditor:
         self.labels = {}
         self.selected = None
         self.start = self.end = None
+        self.polygon_mode = False
+        self.poly_points = []
         self.dirty = False
 
     def point(self, x, y):
@@ -72,12 +92,46 @@ class ROIEditor:
 
     def at(self, point):
         x, y = point
-        return next((s for s in reversed(self.spots)
-                     if s["x"] <= x < s["x"] + s["width"]
-                     and s["y"] <= y < s["y"] + s["height"]), None)
+        for s in reversed(self.spots):
+            if "points" in s:
+                pts = np.array(s["points"], dtype=np.int32)
+                if cv2.pointPolygonTest(pts, (float(x), float(y)), False) >= 0:
+                    return s
+            elif s["x"] <= x < s["x"] + s["width"] and s["y"] <= y < s["y"] + s["height"]:
+                return s
+        return None
 
     def mouse(self, event, x, y, flags, parameter):
         point = self.point(x, y)
+        if self.polygon_mode:
+            if event == cv2.EVENT_LBUTTONDOWN:
+                self.poly_points.append([point[0], point[1]])
+                if len(self.poly_points) == 4:
+                    xs = [p[0] for p in self.poly_points]
+                    ys = [p[1] for p in self.poly_points]
+                    x1, x2 = min(xs), max(xs)
+                    y1, y2 = min(ys), max(ys)
+                    if x2 - x1 >= 4 and y2 - y1 >= 4:
+                        identity = max((s["id"] for s in self.spots), default=-1) + 1
+                        self.spots.append(dict(
+                            id=identity, x=x1, y=y1, width=x2 - x1, height=y2 - y1,
+                            points=list(self.poly_points),
+                        ))
+                        self.selected = identity
+                        self.dirty = True
+                    self.poly_points = []
+            elif event == cv2.EVENT_RBUTTONDOWN:
+                if self.poly_points:
+                    self.poly_points.pop()
+                else:
+                    hit = self.at(point)
+                    if hit:
+                        self.spots.remove(hit)
+                        self.labels.pop(hit["id"], None)
+                        self.selected = None
+                        self.dirty = True
+            return
+
         if event == cv2.EVENT_LBUTTONDOWN:
             self.start = self.end = point
         elif event == cv2.EVENT_MOUSEMOVE and self.start is not None:
@@ -108,10 +162,19 @@ class ROIEditor:
             value = self.labels.get(s["id"])
             color = (0, 0, 230) if value is True else (0, 200, 0) if value is False else (0, 220, 255)
             x, y, w, h = (s[k] for k in ("x", "y", "width", "height"))
-            cv2.rectangle(canvas, (x, y), (x+w-1, y+h-1), color, 3 if s["id"] == self.selected else 1)
+            thickness = 3 if s["id"] == self.selected else 1
+            if "points" in s:
+                pts = np.array(s["points"], dtype=np.int32)
+                cv2.polylines(canvas, [pts], True, color, thickness)
+            else:
+                cv2.rectangle(canvas, (x, y), (x+w-1, y+h-1), color, thickness)
             cv2.putText(canvas, str(s["id"]), (x+2, y+14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
         if self.start is not None:
             cv2.rectangle(canvas, self.start, self.end, (255, 255, 0), 2)
+        for pt in self.poly_points:
+            cv2.circle(canvas, tuple(pt), 4, (255, 255, 0), -1)
+        if len(self.poly_points) >= 2:
+            cv2.polylines(canvas, [np.array(self.poly_points, dtype=np.int32)], False, (255, 255, 0), 2)
         return canvas
 
     def save(self, image_path, output, label_path, scenario):
@@ -178,6 +241,11 @@ def main(argv=None):
                     if editor.dirty:
                         print("Kaydedilmemiş değişiklikler bırakıldı.")
                     break
+                if key == ord("p"):
+                    editor.polygon_mode = not editor.polygon_mode
+                    editor.poly_points = []
+                    editor.start = editor.end = None
+                    print("Mod:", "4-köşe çokgen (poligon)" if editor.polygon_mode else "dikdörtgen")
                 if key in (ord("o"), ord("b")) and editor.selected is not None:
                     editor.labels[editor.selected] = key == ord("o")
                     editor.dirty = True
