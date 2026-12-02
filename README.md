@@ -12,20 +12,52 @@ Depoda görüntü ön işleme, doluluk tespiti ve fotoğraf/video/kamera çalı�
 
 ## Hızlı başlangıç
 
+### Kolay Tek Tık Kurulum (Windows — Python kurulu olmasa bile çalışır)
+1. **`kurulum.bat`** dosyasına çift tıkla *(Python 3.11, GPU/CPU PyTorch, YOLO, OpenCV ve GUI'yi otomatik kurar, isterse masaüstüne kısayol ekler)*.
+2. **`baslat.bat`** dosyasına çift tıkla *(masaüstü uygulaması doğrudan açılır)*.
+
+### Manuel Kurulum ve Komut Satırı
 ```bash
 python -m pip install -r requirements.txt
-python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg
+
+# 1) Çoklu kamera (MetaPKLot: PKLot + CNRPark-EXT) veri seti ve test videosunu indir
+python dataset/prepare_multicamera.py
+
+# 2) Evrensel çoklu-kamera sınıflandırıcıyı eğit (models/spot_classifier.pt)
+python tests/train_spot_classifier.py
+
+# 3) Masaüstü arayüzünü (GUI) aç — tek tıkla fotoğraf/video/kamera analizi ve ROI çizimi
+python app.py   # veya Windows'ta baslat.bat dosyasına çift tıkla
+
+# Alternatif: komut satırından çalıştır (boş referans gerekmez!)
+python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg --auto-spots   # ROI'siz BOŞ+DOLU tarama
+python detector/main.py --source dataset/images/2012-12-11_17_06_09.jpg --cnn
+python detector/main.py --source dataset/videos/carPark.mp4 --rois dataset/videos/carPark_rois.json --hybrid
+python detector/main.py --source dataset/videos/carPark.mp4 --auto   # ROI'siz otomatik araç sayımı
 ```
 
-Kendi otoparkının koordinatlarını seçmek için:
+Kendi otoparkının (fotoğraf, `.mp4` video veya canlı kamera `0`) koordinatlarını seçmek için:
 
 ```bash
-python dataset/roi_selector.py --image dataset/images/kendi_otoparkim.jpg --output dataset/kendi_rois.json
+python dataset/roi_selector.py --image otopark_videosu.mp4 --output dataset/kendi_rois.json
 ```
 
-Sol tuşla park alanlarını çiz, `s` ile kaydet, `q` ile çık.
+Sol tuşla dikdörtgen çiz, `p` ile 4-köşe eğik çokgen (poligon) moduna geç, `s` ile kaydet, `q` ile çık.
 Kurulum, JSON formatı, gerçek etiketler ve test komutları için
 [veri seti açıklamasına](dataset/README.md) bak.
+
+## Evrensel Çoklu-Kamera Ölçüm Sonuçları (4 Hiç Görülmemiş Kamera)
+
+Model 8 farklı kamera (PKLot PUCPR/UFPR05 + CNRPark-EXT cam1–6, 17.475 park yeri) ile eğitilmiş ve **eğitimde hiç görülmeyen 4 ayrı kamerada** (PKLot UFPR04 + CNRPark-EXT cam7–9, toplam 66 fotoğraf, 3.042 park yeri, Güneşli/Bulutlu/Yağmurlu) boş referans fotoğrafı olmadan ölçülmüştür (`python tests/benchmark_universal.py`):
+
+| Yöntem | UFPR04 Doğruluk | 4 Yeni Kamera Toplam | Yanlış Boş | Ort. Sayım Hatası | Hız (RTX 3050) |
+|---|---|---|---|---|---|
+| OpenCV Kenar Oranı (referanssız) | %85.19 | %73.24 | 780 | 11.91 | ~72 FPS |
+| YOLO11s-seg (Zero-Shot) | %84.72 | %94.25 | 156 | 2.35 | ~11 FPS |
+| **Çoklu-Kamera CNN (`--cnn`)** | **%99.77** | **%98.29** | **22** | **0.36** | **~50 FPS** |
+| **Hibrit CNN + YOLO (`--hybrid`)** | **%99.77** | **%98.26** | **25** | **0.41** | **~9–18 FPS** |
+
+> Hibrit (`--hybrid`) ve otomatik (`--auto`) modlar ilk karede kamera açısını otomatik algılar: normal CCTV açılarında `yolo11s-seg.pt`, kuşbakışı/drone açılarında ise `yolo11s-obb.pt` modeline geçer.
 
 ## Kullanılması planlanan teknolojiler
 
